@@ -6,6 +6,16 @@ A lightweight native Windows tray app for managing display timeout, sleep timeou
 
 ![Screen Rest panel in Thai](docs/preview-th.png)
 
+## Download
+
+Prebuilt Windows x64 packages are available on the [Releases page](https://github.com/galaxiaX/screen-rest-rust/releases/latest).
+
+1. Download `screen-rest-rust-v0.1.0-windows-x64.zip` and extract it.
+2. Run `ScreenRestRust.exe` to open the panel.
+3. Or install per-user from the extracted folder with `.\scripts\install.ps1 -NoLaunch`, which creates a Start Menu shortcut.
+
+The release is unsigned, so Windows SmartScreen may show a warning. You can build from source with the steps below if you prefer.
+
 ## Features
 
 - **Native tray host and aurora panel** in one process with a single-instance guard
