@@ -1,0 +1,362 @@
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::fs;
+use std::path::PathBuf;
+use std::sync::OnceLock;
+
+pub const APP_NAME: &str = "Screen Rest Rust";
+pub const APP_VERSION: &str = "0.1.0";
+pub const MUTEX_NAME: &str = "Local\\ScreenRestRust.Tray.SingleInstance";
+pub const TRAY_CLASS: &str = "ScreenRestRustTrayWindow";
+pub const PANEL_CLASS: &str = "ScreenRestRustPanelWindow";
+pub const MAX_TIMEOUT_MINUTES: i32 = 1440;
+
+#[derive(Clone, Copy)]
+pub struct LanguageOption {
+    pub code: &'static str,
+    pub name: &'static str,
+}
+
+pub const LANGUAGES: [LanguageOption; 13] = [
+    LanguageOption { code: "en", name: "English" },
+    LanguageOption { code: "th", name: "ไทย" },
+    LanguageOption { code: "zh", name: "简体中文" },
+    LanguageOption { code: "zht", name: "繁體中文" },
+    LanguageOption { code: "ja", name: "日本語" },
+    LanguageOption { code: "ko", name: "한국어" },
+    LanguageOption { code: "es", name: "Español" },
+    LanguageOption { code: "fr", name: "Français" },
+    LanguageOption { code: "de", name: "Deutsch" },
+    LanguageOption { code: "pt", name: "Português" },
+    LanguageOption { code: "ru", name: "Русский" },
+    LanguageOption { code: "vi", name: "Tiếng Việt" },
+    LanguageOption { code: "id", name: "Indonesia" },
+];
+
+pub fn normalize_language(code: &str) -> String {
+    let value = code.trim().to_lowercase().replace('_', "-");
+    if let Some(lang) = LANGUAGES.iter().find(|l| l.code == value) {
+        return lang.code.to_string();
+    }
+    if value.starts_with("zh-tw") || value.starts_with("zh-hk") || value.starts_with("zh-hant") || value.starts_with("zh-mo") {
+        return "zht".to_string();
+    }
+    if value.starts_with("zh") {
+        return "zh".to_string();
+    }
+    if value == "in" {
+        return "id".to_string();
+    }
+    let prefix = value.split('-').next().unwrap_or("");
+    if LANGUAGES.iter().any(|l| l.code == prefix) {
+        prefix.to_string()
+    } else {
+        "en".to_string()
+    }
+}
+
+pub fn language_name(code: &str) -> &'static str {
+    let normalized = normalize_language(code);
+    LANGUAGES
+        .iter()
+        .find(|l| l.code == normalized)
+        .map(|l| l.name)
+        .unwrap_or("English")
+}
+
+static LOCALES: OnceLock<HashMap<String, HashMap<String, String>>> = OnceLock::new();
+
+fn locales() -> &'static HashMap<String, HashMap<String, String>> {
+    LOCALES.get_or_init(|| {
+        serde_json::from_str::<HashMap<String, HashMap<String, String>>>(include_str!("../assets/locales.json"))
+            .unwrap_or_default()
+    })
+}
+
+/// Returns the localized string for a key, falling back to English and then to the key itself.
+pub fn tr(lang: &str, key: &str) -> &'static str {
+    let all = locales();
+    let code = normalize_language(lang);
+    if let Some(value) = all.get(&code).and_then(|m| m.get(key)) {
+        return value.as_str();
+    }
+    if let Some(value) = all.get("en").and_then(|m| m.get(key)) {
+        return value.as_str();
+    }
+    // Keys are compile-time literals in every call site; leak only on a missing key.
+    Box::leak(key.to_string().into_boxed_str())
+}
+
+pub fn trf(lang: &str, key: &str, args: &[&str]) -> String {
+    let mut text = tr(lang, key).to_string();
+    for (i, arg) in args.iter().enumerate() {
+        text = text.replace(&format!("{{{i}}}"), arg);
+    }
+    text
+}
+
+fn ru_minute_unit(minutes: i32) -> &'static str {
+    let m100 = minutes % 100;
+    let m10 = minutes % 10;
+    if m10 == 1 && m100 != 11 { "минута" } else if (2..=4).contains(&m10) && !(12..=14).contains(&m100) { "минуты" } else { "минут" }
+}
+
+fn ru_hour_unit(hours: i32) -> &'static str {
+    let m100 = hours % 100;
+    let m10 = hours % 10;
+    if m10 == 1 && m100 != 11 { "час" } else if (2..=4).contains(&m10) && !(12..=14).contains(&m100) { "часа" } else { "часов" }
+}
+
+pub fn short_timeout(minutes: i32, lang: &str) -> String {
+    let n = minutes.to_string();
+    match normalize_language(lang).as_str() {
+        "th" => format!("{n} นาที"),
+        "zh" => format!("{n} 分钟"),
+        "zht" => format!("{n} 分鐘"),
+        "ja" => format!("{n} 分"),
+        "ko" => format!("{n}분"),
+        "de" => format!("{n} Min."),
+        "ru" => format!("{n} мин"),
+        "vi" => format!("{n} phút"),
+        "id" => format!("{n} menit"),
+        _ => format!("{n} min"),
+    }
+}
+
+pub fn duration(minutes: i32, lang: &str) -> String {
+    let code = normalize_language(lang);
+    let n = minutes.to_string();
+    if minutes < 60 {
+        return match code.as_str() {
+            "th" => format!("{n} นาที"),
+            "zh" => format!("{n} 分钟"),
+            "zht" => format!("{n} 分鐘"),
+            "ja" => format!("{n} 分"),
+            "ko" => format!("{n}분"),
+            "es" | "pt" => if minutes == 1 { "1 minuto".into() } else { format!("{n} minutos") },
+            "fr" => if minutes == 1 { "1 minute".into() } else { format!("{n} minutes") },
+            "de" => if minutes == 1 { "1 Minute".into() } else { format!("{n} Minuten") },
+            "ru" => format!("{n} {}", ru_minute_unit(minutes)),
+            "vi" => format!("{n} phút"),
+            "id" => format!("{n} menit"),
+            _ => if minutes == 1 { "1 minute".into() } else { format!("{n} minutes") },
+        };
+    }
+    let hours = minutes / 60;
+    let remainder = minutes % 60;
+    let h = hours.to_string();
+    let r = remainder.to_string();
+    match code.as_str() {
+        "th" => if remainder == 0 { format!("{h} ชั่วโมง") } else { format!("{h} ชม. {r} นาที") },
+        "zh" => if remainder == 0 { format!("{h} 小时") } else { format!("{h} 小时 {r} 分钟") },
+        "zht" => if remainder == 0 { format!("{h} 小時") } else { format!("{h} 小時 {r} 分鐘") },
+        "ja" => if remainder == 0 { format!("{h} 時間") } else { format!("{h} 時間 {r} 分") },
+        "ko" => if remainder == 0 { format!("{h}시간") } else { format!("{h}시간 {r}분") },
+        "es" | "pt" => if remainder == 0 {
+            if hours == 1 { "1 hora".into() } else { format!("{h} horas") }
+        } else { format!("{h} h {r} min") },
+        "fr" => if remainder == 0 {
+            if hours == 1 { "1 heure".into() } else { format!("{h} heures") }
+        } else { format!("{h} h {r} min") },
+        "de" => if remainder == 0 {
+            if hours == 1 { "1 Stunde".into() } else { format!("{h} Stunden") }
+        } else { format!("{h} Std. {r} Min.") },
+        "ru" => if remainder == 0 { format!("{h} {}", ru_hour_unit(hours)) } else { format!("{h} ч {r} мин") },
+        "vi" => if remainder == 0 { format!("{h} giờ") } else { format!("{h} giờ {r} phút") },
+        "id" => if remainder == 0 { format!("{h} jam") } else { format!("{h} jam {r} menit") },
+        _ => if remainder == 0 {
+            if hours == 1 { "1 hour".into() } else { format!("{h} hours") }
+        } else { format!("{h} hr {r} min") },
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct Settings {
+    #[serde(rename = "StartWithWindows")]
+    pub start_with_windows: bool,
+    #[serde(rename = "LastCustomMinutes")]
+    pub last_custom_minutes: i32,
+    #[serde(rename = "SleepMinutes")]
+    pub sleep_minutes: i32,
+    #[serde(rename = "Language")]
+    pub language: String,
+    #[serde(rename = "LidPreviousAc")]
+    pub lid_previous_ac: i32,
+    #[serde(rename = "LidPreviousDc")]
+    pub lid_previous_dc: i32,
+    #[serde(rename = "LidPrevented")]
+    pub lid_prevented: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            start_with_windows: false,
+            last_custom_minutes: 1,
+            sleep_minutes: 15,
+            language: "en".to_string(),
+            lid_previous_ac: 1,
+            lid_previous_dc: 1,
+            lid_prevented: false,
+        }
+    }
+}
+
+pub fn data_dir() -> PathBuf {
+    let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
+    let dir = base.join("ScreenRestRust");
+    let _ = fs::create_dir_all(&dir);
+    dir
+}
+
+impl Settings {
+    pub fn load() -> Self {
+        let path = data_dir().join("settings.json");
+        let loaded = fs::read_to_string(path)
+            .ok()
+            .and_then(|text| serde_json::from_str::<Settings>(&text).ok());
+        let mut s = loaded.unwrap_or_default();
+        s.last_custom_minutes = s.last_custom_minutes.clamp(1, MAX_TIMEOUT_MINUTES);
+        s.sleep_minutes = s.sleep_minutes.clamp(5, MAX_TIMEOUT_MINUTES);
+        s.language = normalize_language(&s.language);
+        s.lid_previous_ac = s.lid_previous_ac.clamp(1, 4);
+        s.lid_previous_dc = s.lid_previous_dc.clamp(1, 4);
+        s
+    }
+
+    pub fn save(&self) {
+        let dir = data_dir();
+        let path = dir.join("settings.json");
+        if let Ok(text) = serde_json::to_string_pretty(self) {
+            let _ = fs::write(path, text);
+        }
+    }
+}
+
+pub fn log_line(message: &str) {
+    use std::io::Write;
+    let path = data_dir().join("app.log");
+    if let Ok(mut file) = fs::OpenOptions::new().create(true).append(true).open(path) {
+        let _ = writeln!(file, "{}", message);
+    }
+}
+
+#[derive(Clone)]
+pub struct PanelState {
+    pub display_minutes: i32,
+    pub sleep_minutes: i32,
+    pub has_lid: bool,
+    pub lid_keep_running: bool,
+    pub remembered_sleep_minutes: i32,
+    pub last_custom_minutes: i32,
+    pub language: String,
+    pub start_with_windows: bool,
+    pub awake_active: bool,
+    pub awake_minutes: i32,
+    pub awake_minutes_left: i32,
+}
+
+impl Default for PanelState {
+    fn default() -> Self {
+        Self {
+            display_minutes: 10,
+            sleep_minutes: 15,
+            has_lid: false,
+            lid_keep_running: false,
+            remembered_sleep_minutes: 15,
+            last_custom_minutes: 10,
+            language: "en".to_string(),
+            start_with_windows: false,
+            awake_active: false,
+            awake_minutes: 0,
+            awake_minutes_left: 0,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum UiElement {
+    None,
+    DragArea,
+    LanguageButton,
+    CloseButton,
+    Preset(usize),
+    DecreaseDisplay,
+    Slider,
+    IncreaseDisplay,
+    SleepToggle,
+    SleepDecrease,
+    SleepIncrease,
+    LidKeepRunning,
+    LidSleep,
+    Awake(usize),
+    TurnOffNow,
+    StartupToggle,
+    Quit,
+    LanguageItem(usize),
+}
+
+impl UiElement {
+    pub fn is_interactive(self) -> bool {
+        !matches!(self, UiElement::None | UiElement::DragArea)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Weight {
+    Regular,
+    SemiBold,
+    Bold,
+}
+
+pub const PRESET_MINUTES: [i32; 8] = [1, 2, 5, 10, 15, 30, 60, 0];
+pub const PRESET_KEYS: [&str; 8] = [
+    "Preset1Min", "Preset2Min", "Preset5Min", "Preset10Min",
+    "Preset15Min", "Preset30Min", "Preset60Min", "PresetNever",
+];
+pub const AWAKE_MINUTES: [i32; 4] = [0, 30, 60, 120];
+pub const AWAKE_KEYS: [&str; 4] = ["KeepAwakeOff", "KeepAwake30", "KeepAwake60", "KeepAwake120"];
+
+pub const COLOR_GOOD: u32 = 0xFF7EF0C0;
+pub const COLOR_INFO: u32 = 0xFF9BD2FF;
+pub const COLOR_ERROR: u32 = 0xFFFF9CB0;
+
+pub struct PanelView {
+    pub state: PanelState,
+    pub slider_max: i32,
+    pub slider_value: i32,
+    pub selected_chip_minutes: i32,
+    pub hover: UiElement,
+    pub pressed: UiElement,
+    pub focused: UiElement,
+    pub popup_open: bool,
+    pub saved_text: String,
+    pub saved_color: u32,
+    pub saved_opacity: f32,
+}
+
+impl PanelView {
+    pub fn new(state: PanelState) -> Self {
+        let current = state.display_minutes;
+        let slider_max = if current > 180 { current.min(MAX_TIMEOUT_MINUTES).max(180) } else { 180 };
+        let slider_value = if current > 0 {
+            current.clamp(1, slider_max)
+        } else {
+            state.last_custom_minutes.clamp(1, slider_max)
+        };
+        Self {
+            slider_max,
+            slider_value,
+            selected_chip_minutes: current,
+            hover: UiElement::None,
+            pressed: UiElement::None,
+            focused: UiElement::None,
+            popup_open: false,
+            saved_text: String::new(),
+            saved_color: COLOR_GOOD,
+            saved_opacity: 0.0,
+            state,
+        }
+    }
+}
