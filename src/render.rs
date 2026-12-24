@@ -319,6 +319,20 @@ fn draw_footer(gfx: &mut Gfx, g: *mut GpGraphics, layout: &Layout, view: &PanelV
     gfx.draw_text(g, tr(lang, "StartWithWindows"), startup_font, startup_color,
         Rect::new(layout.footer.x + 50.0, layout.footer.y, layout.startup_toggle.w - 50.0, layout.footer.h), StringAlignmentNear, true);
 
+    let reset = layout.reset_button;
+    let reset_hover = view.hover == UiElement::ResetDefaults;
+    let reset_pressed = reset_hover && view.pressed == UiElement::ResetDefaults;
+    let reset_focus = view.focused == UiElement::ResetDefaults;
+    if reset_hover || reset_pressed {
+        fill_rounded(g, reset, 10.0, with_alpha(WHITE, if reset_pressed { 0x22 } else { 0x14 }));
+    }
+    if reset_focus {
+        stroke_rounded(g, reset, 10.0, rgb(0x8FA9E8), 1.0);
+    }
+    let reset_font = gfx.font(lang, Weight::Regular, 11.5);
+    let reset_color = if reset_hover || reset_pressed { WHITE } else { rgb(0x8E9CC2) };
+    gfx.draw_text(g, tr(lang, "ResetDefaults"), reset_font, reset_color, reset, StringAlignmentCenter, true);
+
     let quit = layout.quit_button;
     let quit_hover = view.hover == UiElement::Quit;
     let quit_pressed = quit_hover && view.pressed == UiElement::Quit;

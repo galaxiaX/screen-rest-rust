@@ -1,6 +1,7 @@
 # Build output
 /target/
 /artifacts/
+/dist/
 
 # Local logs and editor files
 *.log

@@ -65,6 +65,7 @@ pub struct Layout {
     pub hint: Rect,
     pub footer: Rect,
     pub startup_toggle: Rect,
+    pub reset_button: Rect,
     pub quit_button: Rect,
     pub popup: Rect,
     pub popup_inner: Rect,
@@ -186,6 +187,9 @@ impl Layout {
         let quit_w = (quit_text_w + 20.0).ceil();
         let quit_h = 26.0;
         let quit_button = Rect::new(footer.right() - quit_w, footer.y + (footer.h - quit_h) / 2.0, quit_w, quit_h);
+        let reset_text_w = gfx.measure_text(tr(language, "ResetDefaults"), startup_font).0;
+        let reset_w = (reset_text_w + 20.0).ceil();
+        let reset_button = Rect::new(quit_button.x - 6.0 - reset_w, quit_button.y, reset_w, quit_h);
 
         // Language popup (252 x 288), right-aligned to the language button
         let popup = Rect::new(lang.right() - 252.0, lang.bottom() + 14.0, 252.0, 288.0);
@@ -235,6 +239,7 @@ impl Layout {
             hint,
             footer,
             startup_toggle,
+            reset_button,
             quit_button,
             popup,
             popup_inner,
@@ -278,6 +283,7 @@ impl Layout {
         }
         if self.turn_off_now.contains(x, y) { return UiElement::TurnOffNow; }
         if self.startup_toggle.contains(x, y) { return UiElement::StartupToggle; }
+        if self.reset_button.contains(x, y) { return UiElement::ResetDefaults; }
         if self.quit_button.contains(x, y) { return UiElement::Quit; }
         if self.drag_area.contains(x, y) { return UiElement::DragArea; }
         UiElement::None
@@ -301,6 +307,7 @@ impl Layout {
             UiElement::LidSleep => self.lid_sleep,
             UiElement::TurnOffNow => self.turn_off_now,
             UiElement::StartupToggle => self.startup_toggle,
+            UiElement::ResetDefaults => self.reset_button,
             UiElement::Quit => self.quit_button,
             UiElement::None => Rect::zeroed(),
         }

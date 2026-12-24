@@ -31,11 +31,12 @@ use windows_sys::Win32::UI::Shell::{
     NOTIFYICONDATAW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, FindWindowExW, FindWindowW,
-    GetForegroundWindow, GetMessageW, GetWindowLongPtrW, GetWindowRect, KillTimer, LoadCursorW,
-    MSG, PostMessageW, PostQuitMessage, RegisterClassExW, RegisterWindowMessageW, SendMessageW,
-    SetCursor, SetForegroundWindow, SetTimer, SetWindowLongPtrW, ShowWindow, SystemParametersInfoW,
-    TranslateMessage, UpdateLayeredWindow, WNDCLASSEXW, WNDPROC,
+    AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
+    DispatchMessageW, FindWindowExW, FindWindowW, GetCursorPos, GetForegroundWindow, GetMessageW,
+    GetWindowLongPtrW, GetWindowRect, KillTimer, LoadCursorW, MSG, PostMessageW, PostQuitMessage,
+    RegisterClassExW, RegisterWindowMessageW, SendMessageW, SetCursor, SetForegroundWindow, SetTimer,
+    SetWindowLongPtrW, ShowWindow, SystemParametersInfoW, TrackPopupMenuEx, TranslateMessage,
+    UpdateLayeredWindow, WNDCLASSEXW, WNDPROC,
 };
 
 pub const WM_APP_SHOW: u32 = 0x8002;
@@ -49,6 +50,8 @@ const TIMER_PENDING_APPLY: usize = 7;
 const TIMER_PANEL_ANIM: usize = 8;
 
 const WM_ACTIVATE: u32 = 0x0006;
+const WM_SETTINGCHANGE: u32 = 0x001A;
+const WM_POWERBROADCAST: u32 = 0x0218;
 const WM_CLOSE: u32 = 0x0010;
 const WM_DESTROY: u32 = 0x0002;
 const WM_KEYDOWN: u32 = 0x0100;
@@ -74,6 +77,19 @@ const VK_RIGHT: usize = 0x27;
 const VK_DOWN: usize = 0x28;
 const VK_SHIFT: i32 = 0x10;
 const VK_CONTROL: i32 = 0x11;
+const MF_STRING: u32 = 0x0000;
+const MF_CHECKED: u32 = 0x0008;
+const MF_SEPARATOR: u32 = 0x0800;
+const TPM_LEFTALIGN: u32 = 0x0000;
+const TPM_RIGHTBUTTON: u32 = 0x0002;
+const TPM_BOTTOMALIGN: u32 = 0x0020;
+const TPM_NONOTIFY: u32 = 0x0080;
+const TPM_RETURNCMD: u32 = 0x0100;
+const MENU_OPEN: usize = 1;
+const MENU_AWAKE_BASE: usize = 10;
+const MENU_TURN_OFF: usize = 20;
+const MENU_RESET: usize = 21;
+const MENU_QUIT: usize = 30;
 const SHOW_DURATION_MS: f32 = 190.0;
 const HIDE_DURATION_MS: f32 = 120.0;
 const TME_LEAVE: u32 = 0x10;
@@ -117,6 +133,13 @@ pub unsafe fn enable_dpi_awareness() {
 
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+unsafe fn append_menu(menu: *mut c_void, flags: u32, id: usize, label: &str) {
+    let text = wide(label);
+    unsafe {
+        AppendMenuW(menu, flags, id, if label.is_empty() { null() } else { text.as_ptr() });
+    }
 }
 
 fn trim_working_set() {
@@ -228,7 +251,7 @@ impl Host {
             let name = wide("TaskbarCreated");
             RegisterWindowMessageW(name.as_ptr())
         };
-        Ok(Self {
+        let mut host = Self {
             settings,
             gfx,
             hwnd: null_mut(),
@@ -249,7 +272,41 @@ impl Host {
             acc_children: Vec::new(),
             pending_slider: None,
             promote_attempts: 0,
-        })
+        };
+        // If the previous session ended without restoring the lid action (crash or power loss),
+        // put the saved AC/DC lid actions back before showing any state to the user.
+        host.restore_lid_action("startup recovery");
+        Ok(host)
+    }
+
+    /// Put the previous lid-close actions back if this app is the one that set them to 0/0.
+    /// Returns true when nothing is left pending.
+    fn restore_lid_action(&mut self, reason: &str) -> bool {
+        if !self.settings.lid_prevented {
+            return true;
+        }
+        let (ac, dc) = power::get_lid_close_actions();
+        let ours = matches!((ac, dc), (Some(0), Some(0)));
+        if !ours {
+            // The user or another tool already changed the lid action; nothing to restore.
+            self.settings.lid_prevented = false;
+            self.settings.save();
+            return true;
+        }
+        let prev_ac = self.settings.lid_previous_ac.clamp(1, 4);
+        let prev_dc = self.settings.lid_previous_dc.clamp(1, 4);
+        match power::try_set_lid_close_actions(prev_ac, prev_dc) {
+            Ok(()) => {
+                self.settings.lid_prevented = false;
+                self.settings.save();
+                log_line(&format!("restored previous lid action ({reason})"));
+                true
+            }
+            Err(err) => {
+                log_line(&format!("could not restore lid action ({reason}): {err}"));
+                false
+            }
+        }
     }
 
     pub fn run(&mut self) -> Result<(), String> {
@@ -786,6 +843,123 @@ impl Host {
         self.show_panel();
     }
 
+    fn show_tray_menu(&mut self, hwnd: HWND) {
+        if self.shutting_down { return; }
+        let lang = self.acc_lang();
+        let awake_index = if matches!(self.awake_until, Some(until) if until > Instant::now()) && self.keep_awake.is_some() {
+            AWAKE_MINUTES.iter().position(|m| *m == self.awake_minutes).unwrap_or(0)
+        } else {
+            0
+        };
+        unsafe {
+            let menu = CreatePopupMenu();
+            if menu.is_null() { return; }
+            append_menu(menu, MF_STRING, MENU_OPEN, tr(&lang, "TrayOpen"));
+            append_menu(menu, MF_SEPARATOR, 0, "");
+            for (i, key) in AWAKE_KEYS.iter().enumerate() {
+                let flags = MF_STRING | if i == awake_index { MF_CHECKED } else { 0 };
+                append_menu(menu, flags, MENU_AWAKE_BASE + i, tr(&lang, key));
+            }
+            append_menu(menu, MF_SEPARATOR, 0, "");
+            append_menu(menu, MF_STRING, MENU_TURN_OFF, tr(&lang, "TurnOffNow"));
+            append_menu(menu, MF_STRING, MENU_RESET, tr(&lang, "ResetDefaults"));
+            append_menu(menu, MF_SEPARATOR, 0, "");
+            append_menu(menu, MF_STRING, MENU_QUIT, tr(&lang, "Quit"));
+            let mut pt: POINT = zeroed();
+            GetCursorPos(&mut pt);
+            force_foreground(hwnd);
+            let cmd = TrackPopupMenuEx(
+                menu,
+                TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON | TPM_BOTTOMALIGN | TPM_LEFTALIGN,
+                pt.x,
+                pt.y,
+                hwnd,
+                null(),
+            ) as usize;
+            DestroyMenu(menu);
+            PostMessageW(hwnd, 0, 0, 0);
+            match cmd {
+                MENU_OPEN => self.show_panel(),
+                MENU_TURN_OFF => {
+                    let _ = power::turn_off_display_now();
+                }
+                MENU_RESET => self.reset_defaults(),
+                MENU_QUIT => self.request_quit(),
+                c if (MENU_AWAKE_BASE..MENU_AWAKE_BASE + AWAKE_MINUTES.len()).contains(&c) => {
+                    let minutes = AWAKE_MINUTES[c - MENU_AWAKE_BASE];
+                    self.set_keep_awake(minutes);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn reset_defaults(&mut self) {
+        let mut had_error = false;
+        if power::try_set_monitor_timeout_ac(10).is_ok() {
+            self.settings.last_custom_minutes = 10;
+        } else {
+            had_error = true;
+        }
+        if power::try_set_sleep_timeout_ac(15).is_ok() {
+            self.settings.sleep_minutes = 15;
+        } else {
+            had_error = true;
+        }
+        self.settings.save();
+        if self.keep_awake.is_some() || self.awake_until.is_some() {
+            self.set_keep_awake(0);
+        }
+        let has_lid = self.force_lid || power::has_laptop_lid();
+        if has_lid {
+            let (ac, dc) = power::get_lid_close_actions();
+            if matches!((ac, dc), (Some(0), Some(0))) || self.settings.lid_prevented {
+                if !self.restore_lid_action("reset defaults") {
+                    had_error = true;
+                }
+            }
+        }
+        log_line(&format!("defaults restored failed={had_error}"));
+        self.sync_panel_state();
+        self.update_tray_tip();
+        let lang = self.acc_lang();
+        let text = tr(&lang, if had_error { "CouldNotUpdate" } else { "SavedOk" }).to_string();
+        self.flash_saved(text, if had_error { COLOR_ERROR } else { COLOR_GOOD }, 2400);
+        if self.panel.is_some() {
+            self.present_panel();
+        }
+    }
+
+    /// Re-read Windows timeouts and lid state and repaint the open panel only if something changed.
+    fn sync_from_os_if_changed(&mut self) {
+        let Some(p) = self.panel.as_ref() else { return; };
+        if p.closing || p.dragging_slider { return; }
+        let old = (
+            p.view.state.display_minutes,
+            p.view.state.sleep_minutes,
+            p.view.state.has_lid,
+            p.view.state.lid_keep_running,
+            p.view.state.start_with_windows,
+        );
+        let state = self.build_state();
+        let new = (
+            state.display_minutes,
+            state.sleep_minutes,
+            state.has_lid,
+            state.lid_keep_running,
+            state.start_with_windows,
+        );
+        if old == new {
+            return;
+        }
+        if let Some(p) = self.panel.as_mut() {
+            p.view.state = state;
+        }
+        self.rebuild_layout();
+        self.update_tray_tip();
+        self.present_panel();
+    }
+
     fn tray_message(&mut self, hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
         if self.taskbar_created_msg != 0 && msg == self.taskbar_created_msg {
             if !self.tray_added {
@@ -796,9 +970,16 @@ impl Host {
         match msg {
             WM_APP_TRAY => {
                 let event = (lparam as u32) & 0xFFFF;
-                if event == WM_LBUTTONUP || event == WM_RBUTTONUP || event == 0x0400 || event == 0x0401 {
-                    self.on_tray_click();
+                match event {
+                    WM_LBUTTONUP | 0x0203 | 0x0400 => self.on_tray_click(),
+                    WM_RBUTTONUP | 0x007B | 0x0401 => self.show_tray_menu(hwnd),
+                    _ => {}
                 }
+                0
+            }
+            WM_SETTINGCHANGE | WM_POWERBROADCAST => {
+                self.update_tray_tip();
+                self.sync_from_os_if_changed();
                 0
             }
             WM_APP_SHOW => {
@@ -880,6 +1061,8 @@ impl Host {
         if self.shutting_down { return; }
         self.shutting_down = true;
         log_line("exit requested");
+        // Lid keep-running is only meant to last while the tray app is running.
+        self.restore_lid_action("exit");
         unsafe {
             KillTimer(self.hwnd, TIMER_AWAKE);
             KillTimer(self.hwnd, TIMER_SCREEN_OFF);
@@ -1088,8 +1271,22 @@ impl Host {
             if let Some(v) = dc {
                 if v != 0 { self.settings.lid_previous_dc = v.clamp(1, 4); }
             }
+            // Journal the previous values and pending state BEFORE touching Windows,
+            // so a crash between powercfg calls can be recovered on the next launch.
+            self.settings.lid_prevented = true;
+            self.settings.save();
             (0, 0)
         } else {
+            let (ac, dc) = power::get_lid_close_actions();
+            if !matches!((ac, dc), (Some(0), Some(0))) {
+                // The user already changed the lid action outside the app.
+                self.settings.lid_prevented = false;
+                self.settings.save();
+                self.sync_panel_state();
+                let text = tr(&lang, "SavedOk").to_string();
+                self.flash_saved(text, COLOR_GOOD, 2000);
+                return;
+            }
             (self.settings.lid_previous_ac.clamp(1, 4), self.settings.lid_previous_dc.clamp(1, 4))
         };
         match power::try_set_lid_close_actions(target_ac, target_dc) {
@@ -1104,6 +1301,9 @@ impl Host {
             }
             Err(err) => {
                 log_line(&format!("set lid action failed: {err}"));
+                let (ac, dc) = power::get_lid_close_actions();
+                self.settings.lid_prevented = matches!((ac, dc), (Some(0), Some(0)));
+                self.settings.save();
                 self.sync_panel_state();
                 let text = tr(&lang, "CouldNotUpdate").to_string();
                 self.flash_saved(text, COLOR_ERROR, 4500);
@@ -1248,6 +1448,7 @@ impl Host {
         order.push(UiElement::Awake(awake_index));
         order.push(UiElement::TurnOffNow);
         order.push(UiElement::StartupToggle);
+        order.push(UiElement::ResetDefaults);
         order.push(UiElement::Quit);
         order
     }
@@ -1499,6 +1700,7 @@ impl Host {
                 unsafe { SetTimer(self.hwnd, TIMER_SCREEN_OFF, 180, None) };
             }
             UiElement::StartupToggle => self.toggle_startup(),
+            UiElement::ResetDefaults => self.reset_defaults(),
             UiElement::Quit => self.request_quit(),
             UiElement::CloseButton => self.begin_close_panel(true),
             UiElement::LanguageButton => self.toggle_popup(),
@@ -1690,6 +1892,10 @@ impl Host {
                 self.handle_keydown(wparam);
                 0
             }
+            WM_SETTINGCHANGE | WM_POWERBROADCAST => {
+                self.sync_from_os_if_changed();
+                0
+            }
             WM_TIMER => {
                 if wparam == TIMER_PANEL_SAVED {
                     self.on_saved_timer();
@@ -1746,6 +1952,7 @@ impl Host {
         for i in 0..4 { list.push(UiElement::Awake(i)); }
         list.push(UiElement::TurnOffNow);
         list.push(UiElement::StartupToggle);
+        list.push(UiElement::ResetDefaults);
         list.push(UiElement::Quit);
         list
     }
@@ -1780,6 +1987,7 @@ impl Host {
             UiElement::LidSleep => tr(&lang, "LidSleepAutomation").to_string(),
             UiElement::TurnOffNow => tr(&lang, "TurnOffNowAutomation").to_string(),
             UiElement::StartupToggle => tr(&lang, "StartWithWindows").to_string(),
+            UiElement::ResetDefaults => tr(&lang, "ResetDefaults").to_string(),
             UiElement::Quit => tr(&lang, "QuitAutomation").to_string(),
             _ => String::new(),
         }

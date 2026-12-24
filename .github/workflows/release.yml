@@ -1,0 +1,48 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Test and build
+        run: |
+          cargo test --locked
+          cargo build --release --locked
+      - name: Install Inno Setup
+        run: choco install innosetup --no-progress -y
+      - name: Package portable ZIP and installer
+        shell: pwsh
+        run: |
+          $version = "${{ github.ref_name }}".TrimStart('v')
+          $name = "screen-rest-rust-v$version-windows-x64"
+          $stage = "dist/stage/$name"
+          New-Item -ItemType Directory -Path "$stage/scripts", "$stage/docs", "$stage/licenses" -Force | Out-Null
+          Copy-Item target/release/ScreenRestRust.exe $stage
+          Copy-Item README.md, LICENSE, THIRD_PARTY_NOTICES.md $stage
+          Copy-Item scripts/install.ps1, scripts/uninstall.ps1 "$stage/scripts/"
+          Copy-Item assets/fonts/Inter-OFL.txt, assets/fonts/Sarabun-OFL.txt "$stage/licenses/"
+          Copy-Item docs/preview-en.png, docs/preview-th.png "$stage/docs/"
+          Compress-Archive -Path "$stage/*" -DestinationPath "dist/$name.zip" -Force
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=$version" installer/screen-rest.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed" }
+          $files = @("dist/$name.zip", "dist/ScreenRestRust-Setup-$version.exe")
+          $lines = foreach ($f in $files) { "$((Get-FileHash $f -Algorithm SHA256).Hash.ToLower())  $(Split-Path $f -Leaf)" }
+          Set-Content dist/SHA256SUMS.txt -Value $lines -Encoding ascii
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            dist/*.zip
+            dist/ScreenRestRust-Setup-*.exe
+            dist/SHA256SUMS.txt

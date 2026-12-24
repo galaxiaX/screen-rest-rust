@@ -6,28 +6,41 @@ A lightweight native Windows tray app for managing display timeout, sleep timeou
 
 ![Screen Rest panel in Thai](docs/preview-th.png)
 
+[ภาษาไทย](README.th.md)
+
 ## Download
 
-Prebuilt Windows x64 packages are available on the [Releases page](https://github.com/galaxiaX/screen-rest-rust/releases/latest).
+Prebuilt Windows x64 files are available on the [Releases page](https://github.com/galaxiaX/screen-rest-rust/releases/latest).
 
-1. Download `screen-rest-rust-v0.1.0-windows-x64.zip` and extract it.
+**Installer (recommended for most people)**
+
+1. Download `ScreenRestRust-Setup-0.2.0.exe` and run it. It installs for your user only and does not ask for administrator rights.
+2. Optional installer checkboxes add a Start Menu shortcut, desktop shortcut, or quiet startup at sign-in.
+3. Uninstall from **Settings > Apps > Installed apps**. The uninstaller stops the app, restores the previous laptop lid action if needed, removes its startup entry and asks whether to keep your settings and logs. Silent uninstall keeps settings and logs by default.
+
+**Portable ZIP**
+
+1. Download `screen-rest-rust-v0.2.0-windows-x64.zip` and extract it.
 2. Run `ScreenRestRust.exe` to open the panel.
 3. Or install per-user from the extracted folder with `.\scripts\install.ps1 -NoLaunch`, which creates a Start Menu shortcut.
 
-The release is unsigned, so Windows SmartScreen may show a warning. You can build from source with the steps below if you prefer.
+Each release also includes `SHA256SUMS.txt`. The builds are unsigned, so Windows SmartScreen may show a warning. You can build from source with the steps below if you prefer.
 
 ## Features
 
 - **Native tray host and aurora panel** in one process with a single-instance guard
 - **Display and sleep timers:** timeout presets, a custom 1-minute-step slider, minus/plus buttons, and a real Windows sleep timeout toggle with presets
-- **Keep awake:** 30-minute, 1-hour, and 2-hour options using Windows power requests, with the countdown continuing after the panel closes
-- **Laptop lid behavior:** choose Keep running or Sleep and restore the previous AC/DC lid action when turned off
+- **Keep awake:** 30-minute, 1-hour, and 2-hour options using Windows power requests, with the countdown continuing after the panel closes and shown in the tray tooltip
+- **Tray context menu:** open the panel, choose Keep awake Off / 30 min / 1 hr / 2 hr (checkmarked), turn off the screen now, reset defaults, or quit
+- **Laptop lid behavior:** choose Keep running or Sleep and restore the previous AC/DC lid action when turned off, on normal exit, on reset, on uninstall, or automatically on the next launch after a crash
+- **Reset defaults:** one button in the panel footer for 10-minute display timeout, 15-minute sleep, Keep awake off and the previous lid action
 - **Turn off screen now:** turns off the display immediately after the panel closes, while apps and downloads keep running
 - **Start with Windows:** optional, off by default, using its own `ScreenRestRust` Run entry
 - **13 languages** with per-language fonts, native language names, and a language popup list
 - **Keyboard and mouse support:** Tab/Shift+Tab focus navigation, arrow keys, Space/Enter, Esc, slider dragging, click-away dismissal, and header dragging
 - **Accessibility:** a custom MSAA (`IAccessible`) tree exposes controls and values to Windows UI Automation, with localized names and focus events
-- **Lightweight:** about a 2.4 MB executable; see [Performance](#performance)
+- **Stays in sync:** the panel and tray tooltip refresh when Windows power settings change externally
+- **Lightweight:** about a 2.5 MB executable; see [Performance](#performance)
 
 ## Requirements
 
@@ -44,13 +57,13 @@ cargo build --release --locked
 .\target\release\ScreenRestRust.exe
 ```
 
-Or build and package the release folder, scripts, and preview images:
+Or build the release folder, portable ZIP, installer and checksums (installer needs [Inno Setup 6](https://jrsoftware.org/isinfo.php)):
 
 ```powershell
 .\scripts\build-release.ps1
 ```
 
-The packaged files are written to `artifacts\release\`.
+The script writes the packaged folder to `artifacts\release\` and the distributable files to `dist\` including `SHA256SUMS.txt`.
 
 ## Run and install
 
@@ -92,9 +105,9 @@ Screen Rest Rust runs entirely offline. It does not make network requests, colle
 - Installed folder: `%LOCALAPPDATA%\Programs\ScreenRestRust`
 - Start Menu shortcut: `Screen Rest Rust.lnk`
 - Optional startup value: `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\ScreenRestRust`
-- The app only changes the Windows power settings needed for the options you use and restores the previous lid action when lid handling is turned off. It keeps its own settings and startup value separate from other Screen Rest versions.
+- The app only changes the Windows power settings needed for the options you use. The previous lid actions are saved before they are changed and restored when lid handling is turned off, when the app exits normally, when defaults are reset, during uninstall, and automatically at the next launch if the previous session crashed. Keep awake is a temporary power request and ends when the app exits.
 
-The installer and uninstaller are plain PowerShell scripts; read them before running if you prefer to inspect what they change.
+The installer is built with Inno Setup; the installer script is in `installer\screen-rest.iss`. The PowerShell scripts in `scripts\` remain available as an alternative.
 
 ## Performance
 
@@ -109,20 +122,21 @@ Measured on Windows 11 x64 at 3440 x 1440 and 96 DPI, release build, one process
 | Closed and settled | about 0.8-1.6 / 0.3-0.5 / 6-6.5 MB |
 | Opening the panel | about 47-70 ms |
 
-Working set can fall below 1 MB in the tray because Windows pages out unused memory pages; it rises again when the panel is opened. Numbers vary with Windows build, graphics driver, and launch path.
+Working set can fall below 1 MB in the tray because Windows pages out unused memory pages; it rises again when the panel is opened. Numbers vary with Windows build, graphics driver, and launch path. Version 0.2.0 adds a tray menu and a few extra controls; its size is about 2.5 MB and performance has not been re-measured on the same hardware yet.
 
 ## Known limitations and testing gaps
 
-- Code signing is not set up; the executable and install scripts are unsigned.
-- Physical laptop lid and battery hardware behavior has not been tested on a battery-powered laptop.
+- Code signing is not set up; the executable, installer and install scripts are unsigned.
+- Physical laptop lid and battery hardware behavior has not been tested on a battery-powered laptop; crash-recovery and exit restore paths are implemented and unit-tested logic is limited to pure helpers.
 - Full Narrator or NVDA sessions have not been manually tested.
 - Display scaling above 96 DPI and sign-in/reboot startup have not been exercised end to end.
 - The turn-off-screen-now action and a full keep-awake expiry were not included in the final live test pass; see the source for the Windows power request implementation.
+- Global hotkeys and a daily scheduled screen-off time are not implemented yet.
 - The Windows 11 tray icon promotion edits the per-icon `NotifyIconSettings` entry once Explorer creates it; after manual removal of that entry, Explorer may keep stale tray metadata until it rebuilds. Launching from the Start Menu shortcut or the exe still works.
 
 ## Contributing
 
-Bug reports and focused pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md).
+Bug reports and focused pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md) and [CHANGELOG.md](CHANGELOG.md).
 
 ## License
 

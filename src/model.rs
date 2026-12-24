@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::sync::OnceLock;
 
 pub const APP_NAME: &str = "Screen Rest Rust";
-pub const APP_VERSION: &str = "0.1.0";
+pub const APP_VERSION: &str = "0.2.0";
 pub const MUTEX_NAME: &str = "Local\\ScreenRestRust.Tray.SingleInstance";
 pub const TRAY_CLASS: &str = "ScreenRestRustTrayWindow";
 pub const PANEL_CLASS: &str = "ScreenRestRustPanelWindow";
@@ -211,17 +211,21 @@ pub fn data_dir() -> PathBuf {
 }
 
 impl Settings {
+    pub fn sanitize(&mut self) {
+        self.last_custom_minutes = self.last_custom_minutes.clamp(1, MAX_TIMEOUT_MINUTES);
+        self.sleep_minutes = self.sleep_minutes.clamp(5, MAX_TIMEOUT_MINUTES);
+        self.language = normalize_language(&self.language);
+        self.lid_previous_ac = self.lid_previous_ac.clamp(1, 4);
+        self.lid_previous_dc = self.lid_previous_dc.clamp(1, 4);
+    }
+
     pub fn load() -> Self {
         let path = data_dir().join("settings.json");
         let loaded = fs::read_to_string(path)
             .ok()
             .and_then(|text| serde_json::from_str::<Settings>(&text).ok());
         let mut s = loaded.unwrap_or_default();
-        s.last_custom_minutes = s.last_custom_minutes.clamp(1, MAX_TIMEOUT_MINUTES);
-        s.sleep_minutes = s.sleep_minutes.clamp(5, MAX_TIMEOUT_MINUTES);
-        s.language = normalize_language(&s.language);
-        s.lid_previous_ac = s.lid_previous_ac.clamp(1, 4);
-        s.lid_previous_dc = s.lid_previous_dc.clamp(1, 4);
+        s.sanitize();
         s
     }
 
@@ -293,6 +297,7 @@ pub enum UiElement {
     Awake(usize),
     TurnOffNow,
     StartupToggle,
+    ResetDefaults,
     Quit,
     LanguageItem(usize),
 }
@@ -358,5 +363,119 @@ impl PanelView {
             saved_opacity: 0.0,
             state,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn language_codes_normalize_and_fall_back_to_english() {
+        assert_eq!(normalize_language("TH"), "th");
+        assert_eq!(normalize_language("zh-TW"), "zht");
+        assert_eq!(normalize_language("zh_HK"), "zht");
+        assert_eq!(normalize_language("zh-CN"), "zh");
+        assert_eq!(normalize_language("fr-CA"), "fr");
+        assert_eq!(normalize_language("in"), "id");
+        assert_eq!(normalize_language("xx-YY"), "en");
+        assert_eq!(normalize_language("  "), "en");
+    }
+
+    #[test]
+    fn every_language_has_the_core_labels_and_missing_keys_fall_back() {
+        let all = locales();
+        assert_eq!(all.len(), LANGUAGES.len());
+        for lang in LANGUAGES {
+            let map = all.get(lang.code).expect("language table");
+            for key in ["AppTitle", "Preset10Min", "TurnOffNow", "Quit", "KeepAwake60"] {
+                assert!(map.get(key).map(|v| !v.trim().is_empty()).unwrap_or(false), "{} missing {}", lang.code, key);
+            }
+        }
+        assert_eq!(tr("th", "definitely_missing_key"), "definitely_missing_key");
+        assert_eq!(tr("en", "Quit"), "Quit");
+    }
+
+    #[test]
+    fn durations_use_singular_plural_and_hour_forms() {
+        assert_eq!(duration(1, "en"), "1 minute");
+        assert_eq!(duration(15, "en"), "15 minutes");
+        assert_eq!(duration(60, "en"), "1 hour");
+        assert_eq!(duration(125, "en"), "2 hr 5 min");
+        assert_eq!(duration(1, "th"), "1 นาที");
+        assert_eq!(duration(120, "th"), "2 ชั่วโมง");
+        assert_eq!(duration(90, "th"), "1 ชม. 30 นาที");
+        assert_eq!(duration(21, "ru"), "21 минута");
+        assert_eq!(duration(22, "ru"), "22 минуты");
+        assert_eq!(duration(25, "ru"), "25 минут");
+        assert_eq!(duration(61, "ru"), "1 ч 1 мин");
+        assert_eq!(short_timeout(30, "th"), "30 นาที");
+        assert_eq!(short_timeout(30, "en"), "30 min");
+    }
+
+    #[test]
+    fn template_formatting_replaces_every_placeholder() {
+        assert_eq!(trf("en", "TrayOffFormat", &["10 min"]), "Off in 10 min");
+        assert_eq!(trf("th", "TrayAwakeFormat", &["30 นาที"]), "กันหลับ 30 นาที");
+    }
+
+    #[test]
+    fn settings_sanitize_clamps_out_of_range_values() {
+        let mut s = Settings {
+            start_with_windows: true,
+            last_custom_minutes: -99,
+            sleep_minutes: 99999,
+            language: "zh-HK".into(),
+            lid_previous_ac: 0,
+            lid_previous_dc: 9,
+            lid_prevented: true,
+        };
+        s.sanitize();
+        assert_eq!(s.last_custom_minutes, 1);
+        assert_eq!(s.sleep_minutes, MAX_TIMEOUT_MINUTES);
+        assert_eq!(s.language, "zht");
+        assert_eq!(s.lid_previous_ac, 1);
+        assert_eq!(s.lid_previous_dc, 4);
+        assert!(s.lid_prevented);
+    }
+
+    #[test]
+    fn settings_json_roundtrips_with_pascal_case_fields() {
+        let s = Settings { last_custom_minutes: 25, sleep_minutes: 40, language: "th".into(), ..Settings::default() };
+        let text = serde_json::to_string(&s).unwrap();
+        assert!(text.contains("\"LastCustomMinutes\":25"));
+        let mut back: Settings = serde_json::from_str(&text).unwrap();
+        back.sanitize();
+        assert_eq!(back.last_custom_minutes, 25);
+        assert_eq!(back.sleep_minutes, 40);
+        assert_eq!(back.language, "th");
+    }
+
+    #[test]
+    fn panel_view_clamps_slider_and_presets() {
+        let mut state = PanelState { display_minutes: 300, last_custom_minutes: 10, ..PanelState::default() };
+        let view = PanelView::new(state.clone());
+        assert_eq!(view.slider_max, 300);
+        assert_eq!(view.slider_value, 300);
+        assert_eq!(view.selected_chip_minutes, 300);
+
+        state.display_minutes = 0;
+        let view = PanelView::new(state);
+        assert_eq!(view.slider_max, 180);
+        assert_eq!(view.slider_value, 10);
+        assert_eq!(view.selected_chip_minutes, 0);
+
+        assert_eq!(PRESET_MINUTES.len(), PRESET_KEYS.len());
+        assert_eq!(AWAKE_MINUTES.len(), AWAKE_KEYS.len());
+        assert_eq!(PRESET_MINUTES[PRESET_MINUTES.len() - 1], 0);
+        assert_eq!(AWAKE_MINUTES, [0, 30, 60, 120]);
+    }
+
+    #[test]
+    fn ui_interactive_classification() {
+        assert!(!UiElement::None.is_interactive());
+        assert!(!UiElement::DragArea.is_interactive());
+        assert!(UiElement::ResetDefaults.is_interactive());
+        assert!(UiElement::TurnOffNow.is_interactive());
     }
 }

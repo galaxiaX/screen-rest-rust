@@ -84,6 +84,29 @@ pub fn timeout_seconds_to_minutes(seconds: i32) -> i32 {
     if seconds <= 0 { 0 } else { ((seconds as f64) / 60.0).round().max(1.0) as i32 }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn windows_timeout_seconds_convert_to_minutes() {
+        assert_eq!(timeout_seconds_to_minutes(-1), 0);
+        assert_eq!(timeout_seconds_to_minutes(0), 0);
+        assert_eq!(timeout_seconds_to_minutes(1), 1);
+        assert_eq!(timeout_seconds_to_minutes(30), 1);
+        assert_eq!(timeout_seconds_to_minutes(60), 1);
+        assert_eq!(timeout_seconds_to_minutes(90), 2);
+        assert_eq!(timeout_seconds_to_minutes(600), 10);
+        assert_eq!(timeout_seconds_to_minutes(86_400), 1440);
+    }
+
+    #[test]
+    fn timeout_limits_match_the_ui_range() {
+        assert_eq!(MAX_TIMEOUT_MINUTES, 1440);
+        assert_eq!(MAX_TIMEOUT_MINUTES * 60, 86_400);
+    }
+}
+
 pub fn get_monitor_timeout_ac_minutes() -> i32 {
     read_value(true, &SUB_VIDEO, &VIDEO_IDLE).map(|v| timeout_seconds_to_minutes(v as i32)).unwrap_or(-1)
 }

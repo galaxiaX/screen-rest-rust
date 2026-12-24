@@ -161,6 +161,7 @@ pub fn create_tree(host: *mut Host) -> (*mut AccObj, Vec<*mut AccObj>) {
         UiElement::LidSleep,
         UiElement::TurnOffNow,
         UiElement::StartupToggle,
+        UiElement::ResetDefaults,
         UiElement::Quit,
     ];
     for i in 0..8 {

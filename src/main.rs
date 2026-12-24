@@ -26,6 +26,52 @@ fn main() {
     }
 
     let args: Vec<String> = std::env::args().collect();
+
+    // Small headless helpers used by the installer and uninstaller.
+    let enable_startup = args.iter().any(|a| a == "--enable-startup");
+    let disable_startup = args.iter().any(|a| a == "--disable-startup");
+    let prepare_uninstall = args.iter().any(|a| a == "--prepare-uninstall");
+    if enable_startup || disable_startup || prepare_uninstall {
+        let mut settings = Settings::load();
+        let mut code = 0;
+        if prepare_uninstall {
+            // Put the previous lid actions back if this app left them at keep-running.
+            if settings.lid_prevented {
+                let (ac, dc) = power::get_lid_close_actions();
+                if matches!((ac, dc), (Some(0), Some(0))) {
+                    let prev_ac = settings.lid_previous_ac.clamp(1, 4);
+                    let prev_dc = settings.lid_previous_dc.clamp(1, 4);
+                    if let Err(err) = power::try_set_lid_close_actions(prev_ac, prev_dc) {
+                        log_line(&format!("uninstall lid restore failed: {err}"));
+                        code = 1;
+                    }
+                }
+                if code == 0 {
+                    settings.lid_prevented = false;
+                }
+            }
+            if power::apply_startup(false).is_err() {
+                code = 1;
+            }
+            settings.start_with_windows = false;
+            settings.save();
+            std::process::exit(code);
+        }
+        let enable = enable_startup && !disable_startup;
+        match power::apply_startup(enable) {
+            Ok(()) => {
+                settings.start_with_windows = enable;
+                settings.save();
+                log_line(&format!("startup command-line {}", if enable { "enabled" } else { "disabled" }));
+            }
+            Err(err) => {
+                log_line(&format!("startup command-line failed: {err}"));
+                code = 1;
+            }
+        }
+        std::process::exit(code);
+    }
+
     if let Some(pos) = args.iter().position(|a| a == "--render-preview") {
         let path = match args.get(pos + 1) {
             Some(p) => p.clone(),

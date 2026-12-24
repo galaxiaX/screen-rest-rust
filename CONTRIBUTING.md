@@ -26,6 +26,16 @@ cargo build --release --locked
 .\scripts\build-release.ps1
 ```
 
+## Release builds
+
+Install [Inno Setup 6](https://jrsoftware.org/isinfo.php), then run:
+
+```powershell
+.\scripts\build-release.ps1
+```
+
+It runs tests, builds the release executable, writes the packaged folder to `artifacts\release\`, creates the portable ZIP and installer in `dist\`, and writes `dist\SHA256SUMS.txt`. When bumping the version, update `Cargo.toml`, `APP_VERSION` in `src/model.rs`, and the version numbers in `resources/app.rc` and `resources/app.manifest` together. Pushing a `v*` tag runs `.github/workflows/release.yml` to build and publish the same assets.
+
 ## Pull requests
 
 - Keep changes focused and consistent with the existing single-process native Win32 and GDI+ design.

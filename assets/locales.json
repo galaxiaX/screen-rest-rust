@@ -65,7 +65,9 @@
     "LidKeepRunning": "Keep running",
     "LidSleep": "Sleep",
     "LidKeepRunningAutomation": "Keep running when I close the lid",
-    "LidSleepAutomation": "Sleep when I close the lid"
+    "LidSleepAutomation": "Sleep when I close the lid",
+    "ResetDefaults": "Reset defaults",
+    "TrayOpen": "Open Screen Rest"
   },
   "th": {
     "AppTitle": "Screen Rest",
@@ -133,7 +135,9 @@
     "LidKeepRunning": "ทำงานต่อ",
     "LidSleep": "พักเครื่อง",
     "LidKeepRunningAutomation": "ให้เครื่องทำงานต่อเมื่อปิดฝา",
-    "LidSleepAutomation": "ให้เครื่องพักเครื่องเมื่อปิดฝา"
+    "LidSleepAutomation": "ให้เครื่องพักเครื่องเมื่อปิดฝา",
+    "ResetDefaults": "คืนค่าเริ่มต้น",
+    "TrayOpen": "เปิด Screen Rest"
   },
   "zh": {
     "AppTitle": "Screen Rest",

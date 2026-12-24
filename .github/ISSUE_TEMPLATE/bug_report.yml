@@ -1,0 +1,43 @@
+name: Bug report
+description: Report something that does not work in Screen Rest Rust
+labels: [bug]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The release tag you downloaded or ran.
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open the panel
+        2. Click ...
+        3. See ...
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Windows version, laptop or desktop, display scaling
+      placeholder: Windows 11 24H2, laptop, 150% scaling
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Extra details or logs
+      description: Attach relevant lines from %LOCALAPPDATA%\ScreenRestRust\app.log if available.
+  - type: markdown
+    attributes:
+      value: Please do not include personal information or secrets.
