@@ -1,0 +1,26 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.10.0.schema.json
+PackageIdentifier: galaxiaX.ScreenRestRust
+PackageVersion: 0.3.0
+PackageLocale: en-US
+Publisher: Screen Rest contributors
+PublisherUrl: https://github.com/galaxiaX/screen-rest-rust
+PublisherSupportUrl: https://github.com/galaxiaX/screen-rest-rust/issues
+PackageName: Screen Rest Rust
+PackageUrl: https://github.com/galaxiaX/screen-rest-rust
+License: MIT
+LicenseUrl: https://github.com/galaxiaX/screen-rest-rust/blob/main/LICENSE
+Copyright: Copyright (c) Screen Rest contributors
+ShortDescription: Native Windows tray app for display timeouts, sleep and keep-awake
+Description: Manage display and sleep timeouts, temporary keep-awake power requests, laptop lid behavior, optional global hotkeys (Ctrl+Alt+O screen off, Ctrl+Alt+K one-hour keep awake), daily automatic screen off, a tray context menu and optional startup in a small native Win32 app with 13 languages and keyboard/accessibility support. No browser engine and no telemetry.
+Moniker: screenrest
+Tags:
+  - screen
+  - display
+  - sleep
+  - power
+  - tray
+  - native
+  - win32
+ReleaseNotesUrl: https://github.com/galaxiaX/screen-rest-rust/releases/tag/v0.3.0
+ManifestType: defaultLocale
+ManifestVersion: 1.10.0

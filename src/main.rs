@@ -54,6 +54,7 @@ fn main() {
                 code = 1;
             }
             settings.start_with_windows = false;
+            settings.hotkeys_enabled = false;
             settings.save();
             std::process::exit(code);
         }

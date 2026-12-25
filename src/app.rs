@@ -8,7 +8,7 @@ use std::ffi::c_void;
 use std::mem::{size_of, zeroed};
 use std::ptr::{null, null_mut};
 use std::time::{Duration, Instant};
-use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
+use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, SIZE, SYSTEMTIME, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
     CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetDC, ReleaseDC, SelectObject,
     BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION, HDC, HGDIOBJ,
@@ -22,9 +22,11 @@ use windows_sys::Win32::Graphics::GdiPlus::{
     MatrixOrderPrepend, PixelOffsetModeHighQuality, SmoothingModeHighQuality, UnitPixel,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::System::SystemInformation::GetLocalTime;
 use windows_sys::Win32::System::Threading::GetCurrentProcessId;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, ReleaseCapture, SetCapture, TrackMouseEvent, TRACKMOUSEEVENT,
+    GetKeyState, RegisterHotKey, ReleaseCapture, SetCapture, TrackMouseEvent, UnregisterHotKey,
+    MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, TRACKMOUSEEVENT,
 };
 use windows_sys::Win32::UI::Shell::{
     Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY,
@@ -48,9 +50,16 @@ const TIMER_STARTUP_TRIM: usize = 4;
 const TIMER_TRAY_PROMOTE: usize = 6;
 const TIMER_PENDING_APPLY: usize = 7;
 const TIMER_PANEL_ANIM: usize = 8;
+const TIMER_SCHEDULE: usize = 9;
 
 const WM_ACTIVATE: u32 = 0x0006;
+const WM_HOTKEY: u32 = 0x0312;
 const WM_SETTINGCHANGE: u32 = 0x001A;
+const HOTKEY_TURN_OFF: i32 = 0xA101;
+const HOTKEY_KEEP_AWAKE: i32 = 0xA102;
+const HOTKEY_TURN_OFF_VK: u32 = 0x4F; // O
+const HOTKEY_KEEP_AWAKE_VK: u32 = 0x4B; // K
+const HOTKEY_AWAKE_MINUTES: i32 = 60;
 const WM_POWERBROADCAST: u32 = 0x0218;
 const WM_CLOSE: u32 = 0x0010;
 const WM_DESTROY: u32 = 0x0002;
@@ -79,6 +88,7 @@ const VK_SHIFT: i32 = 0x10;
 const VK_CONTROL: i32 = 0x11;
 const MF_STRING: u32 = 0x0000;
 const MF_CHECKED: u32 = 0x0008;
+const MF_POPUP: u32 = 0x0010;
 const MF_SEPARATOR: u32 = 0x0800;
 const TPM_LEFTALIGN: u32 = 0x0000;
 const TPM_RIGHTBUTTON: u32 = 0x0002;
@@ -89,7 +99,11 @@ const MENU_OPEN: usize = 1;
 const MENU_AWAKE_BASE: usize = 10;
 const MENU_TURN_OFF: usize = 20;
 const MENU_RESET: usize = 21;
+const MENU_HOTKEYS: usize = 22;
 const MENU_QUIT: usize = 30;
+const MENU_SCHED_OFF: usize = 40;
+const MENU_SCHED_BASE: usize = 50;
+const SCHEDULE_TIMES: [(i32, i32); 7] = [(20, 0), (21, 0), (22, 0), (23, 0), (0, 0), (1, 0), (2, 0)];
 const SHOW_DURATION_MS: f32 = 190.0;
 const HIDE_DURATION_MS: f32 = 120.0;
 const TME_LEAVE: u32 = 0x10;
@@ -242,6 +256,8 @@ pub struct Host {
     acc_children: Vec<*mut AccObj>,
     pending_slider: Option<i32>,
     promote_attempts: i32,
+    hotkeys_registered: bool,
+    schedule_due_secs: Option<u32>,
 }
 
 impl Host {
@@ -272,6 +288,8 @@ impl Host {
             acc_children: Vec::new(),
             pending_slider: None,
             promote_attempts: 0,
+            hotkeys_registered: false,
+            schedule_due_secs: None,
         };
         // If the previous session ended without restoring the lid action (crash or power loss),
         // put the saved AC/DC lid actions back before showing any state to the user.
@@ -337,6 +355,8 @@ impl Host {
                 power::get_sleep_timeout_ac_minutes()
             ));
             SetTimer(hwnd, TIMER_STARTUP_TRIM, 1500, None);
+            self.apply_hotkeys_setting();
+            self.arm_schedule_timer();
             if self.open_on_start {
                 PostMessageW(hwnd, WM_APP_SHOW, 0, 0);
             }
@@ -861,6 +881,21 @@ impl Host {
                 append_menu(menu, flags, MENU_AWAKE_BASE + i, tr(&lang, key));
             }
             append_menu(menu, MF_SEPARATOR, 0, "");
+            let sched_menu = CreatePopupMenu();
+            if !sched_menu.is_null() {
+                let off_flags = MF_STRING | if self.settings.schedule_hour < 0 { MF_CHECKED } else { 0 };
+                append_menu(sched_menu, off_flags, MENU_SCHED_OFF, tr(&lang, "AutoOffOff"));
+                append_menu(sched_menu, MF_SEPARATOR, 0, "");
+                for (i, (h, m)) in SCHEDULE_TIMES.iter().enumerate() {
+                    let flags = MF_STRING | if self.settings.schedule_hour == *h && self.settings.schedule_minute == *m { MF_CHECKED } else { 0 };
+                    let time = format!("{h:02}:{m:02}");
+                    append_menu(sched_menu, flags, MENU_SCHED_BASE + i, &time);
+                }
+                let sched_label = wide(tr(&lang, "AutoOffMenu"));
+                AppendMenuW(menu, MF_POPUP, sched_menu as usize, sched_label.as_ptr());
+            }
+            let hotkey_flags = MF_STRING | if self.hotkeys_registered { MF_CHECKED } else { 0 };
+            append_menu(menu, hotkey_flags, MENU_HOTKEYS, tr(&lang, "HotkeysToggle"));
             append_menu(menu, MF_STRING, MENU_TURN_OFF, tr(&lang, "TurnOffNow"));
             append_menu(menu, MF_STRING, MENU_RESET, tr(&lang, "ResetDefaults"));
             append_menu(menu, MF_SEPARATOR, 0, "");
@@ -880,6 +915,15 @@ impl Host {
             PostMessageW(hwnd, 0, 0, 0);
             match cmd {
                 MENU_OPEN => self.show_panel(),
+                MENU_HOTKEYS => {
+                    let enable = !self.hotkeys_registered;
+                    self.set_hotkeys_enabled(enable);
+                }
+                MENU_SCHED_OFF => self.set_schedule(-1, 0),
+                c if (MENU_SCHED_BASE..MENU_SCHED_BASE + SCHEDULE_TIMES.len()).contains(&c) => {
+                    let (h, m) = SCHEDULE_TIMES[c - MENU_SCHED_BASE];
+                    self.set_schedule(h, m);
+                }
                 MENU_TURN_OFF => {
                     let _ = power::turn_off_display_now();
                 }
@@ -894,8 +938,131 @@ impl Host {
         }
     }
 
+    fn try_register_hotkeys(&mut self) -> bool {
+        if self.hotkeys_registered {
+            return true;
+        }
+        if self.hwnd.is_null() {
+            return false;
+        }
+        let mods = MOD_CONTROL | MOD_ALT | MOD_NOREPEAT;
+        let off_ok = unsafe { RegisterHotKey(self.hwnd, HOTKEY_TURN_OFF, mods, HOTKEY_TURN_OFF_VK) } != 0;
+        if !off_ok {
+            log_line("global hotkey Ctrl+Alt+O is already in use");
+            return false;
+        }
+        let awake_ok = unsafe { RegisterHotKey(self.hwnd, HOTKEY_KEEP_AWAKE, mods, HOTKEY_KEEP_AWAKE_VK) } != 0;
+        if !awake_ok {
+            unsafe { UnregisterHotKey(self.hwnd, HOTKEY_TURN_OFF) };
+            log_line("global hotkey Ctrl+Alt+K is already in use");
+            return false;
+        }
+        self.hotkeys_registered = true;
+        log_line("global hotkeys enabled: Ctrl+Alt+O turn off screen, Ctrl+Alt+K toggle keep awake");
+        true
+    }
+
+    fn unregister_hotkeys(&mut self) {
+        if !self.hotkeys_registered {
+            return;
+        }
+        if !self.hwnd.is_null() {
+            unsafe {
+                UnregisterHotKey(self.hwnd, HOTKEY_TURN_OFF);
+                UnregisterHotKey(self.hwnd, HOTKEY_KEEP_AWAKE);
+            }
+        }
+        self.hotkeys_registered = false;
+    }
+
+    fn set_hotkeys_enabled(&mut self, enabled: bool) {
+        if enabled {
+            if self.try_register_hotkeys() {
+                self.settings.hotkeys_enabled = true;
+            } else {
+                self.unregister_hotkeys();
+                self.settings.hotkeys_enabled = false;
+            }
+        } else {
+            self.unregister_hotkeys();
+            self.settings.hotkeys_enabled = false;
+        }
+        self.settings.save();
+    }
+
+    fn apply_hotkeys_setting(&mut self) {
+        if self.settings.hotkeys_enabled && !self.try_register_hotkeys() {
+            self.settings.hotkeys_enabled = false;
+            self.settings.save();
+        }
+    }
+
+    fn on_hotkey(&mut self, id: i32) {
+        match id {
+            HOTKEY_TURN_OFF => {
+                if !power::turn_off_display_now() {
+                    log_line("global hotkey TurnOffNow request was not delivered");
+                }
+            }
+            HOTKEY_KEEP_AWAKE => {
+                let active = self.keep_awake.is_some() && self.awake_until.map(|u| u > Instant::now()).unwrap_or(false);
+                let next = if active { 0 } else { HOTKEY_AWAKE_MINUTES };
+                self.set_keep_awake(next);
+                log_line(&format!("global hotkey toggled keep awake ({next} min)"));
+            }
+            _ => {}
+        }
+    }
+
+    fn local_secs_now() -> u32 {
+        let mut st: SYSTEMTIME = unsafe { zeroed() };
+        unsafe { GetLocalTime(&mut st) };
+        st.wHour as u32 * 3600 + st.wMinute as u32 * 60 + st.wSecond as u32
+    }
+
+    fn arm_schedule_timer(&mut self) {
+        if self.hwnd.is_null() {
+            return;
+        }
+        unsafe { KillTimer(self.hwnd, TIMER_SCHEDULE) };
+        let Some(target_secs) = schedule_target_secs(self.settings.schedule_hour, self.settings.schedule_minute) else {
+            self.schedule_due_secs = None;
+            return;
+        };
+        self.schedule_due_secs = Some(target_secs);
+        let wait = schedule_delay_ms(Self::local_secs_now(), target_secs);
+        unsafe { SetTimer(self.hwnd, TIMER_SCHEDULE, wait, None) };
+        log_line(&format!("auto screen off scheduled for {:02}:{:02} ({} ms)", self.settings.schedule_hour, self.settings.schedule_minute, wait));
+    }
+
+    fn set_schedule(&mut self, hour: i32, minute: i32) {
+        self.settings.schedule_hour = if (0..=23).contains(&hour) { hour } else { -1 };
+        self.settings.schedule_minute = if self.settings.schedule_hour >= 0 { minute.clamp(0, 59) } else { 0 };
+        self.settings.save();
+        log_line(&format!("auto screen off setting changed: hour={} minute={}", self.settings.schedule_hour, self.settings.schedule_minute));
+        self.arm_schedule_timer();
+    }
+
+    fn on_schedule_timer(&mut self) {
+        let Some(target) = self.schedule_due_secs.take() else { return };
+        let now = Self::local_secs_now();
+        if schedule_due_on_time(now, target, 180) {
+            if power::turn_off_display_now() {
+                log_line("scheduled screen off request delivered");
+            } else {
+                log_line("scheduled screen off request was not delivered");
+            }
+        } else {
+            log_line(&format!("scheduled screen off skipped at now={now} target={target}"));
+        }
+        self.arm_schedule_timer();
+    }
+
     fn reset_defaults(&mut self) {
         let mut had_error = false;
+        self.settings.schedule_hour = -1;
+        self.settings.schedule_minute = 0;
+        self.arm_schedule_timer();
         if power::try_set_monitor_timeout_ac(10).is_ok() {
             self.settings.last_custom_minutes = 10;
         } else {
@@ -977,6 +1144,10 @@ impl Host {
                 }
                 0
             }
+            WM_HOTKEY => {
+                self.on_hotkey(wparam as i32);
+                0
+            }
             WM_SETTINGCHANGE | WM_POWERBROADCAST => {
                 self.update_tray_tip();
                 self.sync_from_os_if_changed();
@@ -1013,6 +1184,8 @@ impl Host {
                     if let Some(value) = self.pending_slider.take() {
                         self.apply_display(value);
                     }
+                } else if wparam == TIMER_SCHEDULE {
+                    self.on_schedule_timer();
                 }
                 0
             }
@@ -1061,6 +1234,7 @@ impl Host {
         if self.shutting_down { return; }
         self.shutting_down = true;
         log_line("exit requested");
+        self.unregister_hotkeys();
         // Lid keep-running is only meant to last while the tray app is running.
         self.restore_lid_action("exit");
         unsafe {
@@ -1069,6 +1243,7 @@ impl Host {
             KillTimer(self.hwnd, TIMER_STARTUP_TRIM);
             KillTimer(self.hwnd, TIMER_TRAY_PROMOTE);
             KillTimer(self.hwnd, TIMER_PENDING_APPLY);
+            KillTimer(self.hwnd, TIMER_SCHEDULE);
         }
         self.pending_slider = None;
         if self.panel.is_some() {
@@ -1082,6 +1257,7 @@ impl Host {
     }
 
     fn on_destroyed(&mut self) {
+        self.unregister_hotkeys();
         self.remove_tray_icon();
         if self.panel.is_some() {
             self.finalize_close_panel();

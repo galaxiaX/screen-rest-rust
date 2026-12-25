@@ -4,6 +4,33 @@ All notable changes to Screen Rest Rust are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.3.0] - 2026-12-25
+
+### Added
+- Optional global hotkeys (off by default), toggled from the tray menu:
+  `Ctrl+Alt+O` turns off the screen now; `Ctrl+Alt+K` toggles a 1-hour Keep awake.
+  Registration failures are logged and leave hotkeys off rather than half-working.
+- Daily auto screen off submenu in the tray menu with Off and seven evening/night times
+  (20:00, 21:00, 22:00, 23:00, 00:00, 01:00, 02:00). The timer is armed only for the
+  next occurrence, skips a missed time after sleep if more than three minutes late and
+  respects the selected interface language.
+- Settings fields `HotkeysEnabled`, `ScheduleHour` and `ScheduleMinute` with defaults
+  off / -1 / 0, normalization and PascalCase round-trip tests.
+- Pure scheduling helpers and tests for same-day, next-day, midnight and late-wake
+  cases (12 tests total).
+- Hotkey and schedule status messages in English and Thai.
+
+### Changed
+- Version resource, manifest, installer and build script updated to 0.3.0.
+- Settings are reset to hotkeys off and schedule off by "Reset defaults" and during
+  unattended uninstall cleanup.
+
+### Known gaps
+- Daily schedule offers seven fixed times instead of an arbitrary time picker; global
+  hotkeys are fixed shortcuts with no custom picker yet.
+- Binaries are still unsigned; physical laptop/battery, mixed-DPI and Narrator/NVDA
+  sessions remain untested on real hardware.
+
 ## [0.2.0] - 2026-12-24
 
 ### Added

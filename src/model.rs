@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::sync::OnceLock;
 
 pub const APP_NAME: &str = "Screen Rest Rust";
-pub const APP_VERSION: &str = "0.2.0";
+pub const APP_VERSION: &str = "0.3.0";
 pub const MUTEX_NAME: &str = "Local\\ScreenRestRust.Tray.SingleInstance";
 pub const TRAY_CLASS: &str = "ScreenRestRustTrayWindow";
 pub const PANEL_CLASS: &str = "ScreenRestRustPanelWindow";
@@ -187,6 +187,13 @@ pub struct Settings {
     pub lid_previous_dc: i32,
     #[serde(rename = "LidPrevented")]
     pub lid_prevented: bool,
+    #[serde(rename = "HotkeysEnabled")]
+    pub hotkeys_enabled: bool,
+    /// Daily auto screen-off time; hour -1 disables the schedule.
+    #[serde(rename = "ScheduleHour")]
+    pub schedule_hour: i32,
+    #[serde(rename = "ScheduleMinute")]
+    pub schedule_minute: i32,
 }
 
 impl Default for Settings {
@@ -199,8 +206,38 @@ impl Default for Settings {
             lid_previous_ac: 1,
             lid_previous_dc: 1,
             lid_prevented: false,
+            hotkeys_enabled: false,
+            schedule_hour: -1,
+            schedule_minute: 0,
         }
     }
+}
+
+/// Seconds since local midnight for a daily screen-off target.
+pub fn schedule_target_secs(hour: i32, minute: i32) -> Option<u32> {
+    if (0..=23).contains(&hour) {
+        Some(hour as u32 * 3600 + minute.clamp(0, 59) as u32 * 60)
+    } else {
+        None
+    }
+}
+
+/// Milliseconds until the next occurrence of `target_secs` strictly after `now_secs`.
+pub fn schedule_delay_ms(now_secs: u32, target_secs: u32) -> u32 {
+    let now = now_secs % 86_400;
+    let target = target_secs % 86_400;
+    let mut diff = if target > now { target - now } else { target + 86_400 - now };
+    if diff == 0 { diff = 86_400; }
+    (diff * 1000).saturating_add(250).min(u32::MAX - 1)
+}
+
+/// True when a fired timer is close to its target (also across midnight),
+/// so a laptop waking hours later does not suddenly turn the screen off.
+pub fn schedule_due_on_time(now_secs: u32, target_secs: u32, tolerance_secs: u32) -> bool {
+    let now = now_secs % 86_400;
+    let target = target_secs % 86_400;
+    let d = now.abs_diff(target);
+    d <= tolerance_secs || 86_400 - d <= tolerance_secs
 }
 
 pub fn data_dir() -> PathBuf {
@@ -217,6 +254,12 @@ impl Settings {
         self.language = normalize_language(&self.language);
         self.lid_previous_ac = self.lid_previous_ac.clamp(1, 4);
         self.lid_previous_dc = self.lid_previous_dc.clamp(1, 4);
+        if !(0..=23).contains(&self.schedule_hour) {
+            self.schedule_hour = -1;
+            self.schedule_minute = 0;
+        } else {
+            self.schedule_minute = self.schedule_minute.clamp(0, 59);
+        }
     }
 
     pub fn load() -> Self {
@@ -429,14 +472,40 @@ mod tests {
             lid_previous_ac: 0,
             lid_previous_dc: 9,
             lid_prevented: true,
+            hotkeys_enabled: true,
+            schedule_hour: 23,
+            schedule_minute: 75,
         };
         s.sanitize();
+        assert!(s.hotkeys_enabled);
+        assert_eq!(s.schedule_hour, 23);
+        assert_eq!(s.schedule_minute, 59);
         assert_eq!(s.last_custom_minutes, 1);
         assert_eq!(s.sleep_minutes, MAX_TIMEOUT_MINUTES);
         assert_eq!(s.language, "zht");
         assert_eq!(s.lid_previous_ac, 1);
         assert_eq!(s.lid_previous_dc, 4);
         assert!(s.lid_prevented);
+    }
+
+    #[test]
+    fn schedule_delay_handles_same_day_next_day_and_midnight() {
+        assert_eq!(schedule_target_secs(23, 0), Some(82_800));
+        assert_eq!(schedule_target_secs(-1, 0), None);
+        assert_eq!(schedule_target_secs(24, 0), None);
+        assert_eq!(schedule_delay_ms(22 * 3600, 23 * 3600), 3_600_250);
+        // 23:30 to 00:00 is 30 minutes later.
+        assert_eq!(schedule_delay_ms(23 * 3600 + 1800, 0), 1_800_250);
+        // Exactly at the target, the next occurrence is tomorrow.
+        assert_eq!(schedule_delay_ms(23 * 3600, 23 * 3600), 86_400_250);
+    }
+
+    #[test]
+    fn schedule_fires_only_when_close_to_target_including_across_midnight() {
+        assert!(schedule_due_on_time(23 * 3600 + 1, 23 * 3600, 180));
+        assert!(schedule_due_on_time(10, 86_395, 180)); // 00:00:10 vs 23:59:55 target
+        assert!(!schedule_due_on_time(8 * 3600, 23 * 3600, 180));
+        assert!(!schedule_due_on_time(23 * 3600 + 600, 23 * 3600, 180));
     }
 
     #[test]
@@ -449,6 +518,8 @@ mod tests {
         assert_eq!(back.last_custom_minutes, 25);
         assert_eq!(back.sleep_minutes, 40);
         assert_eq!(back.language, "th");
+        assert_eq!(back.schedule_hour, -1);
+        assert_eq!(back.hotkeys_enabled, false);
     }
 
     #[test]

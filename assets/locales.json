@@ -67,7 +67,10 @@
     "LidKeepRunningAutomation": "Keep running when I close the lid",
     "LidSleepAutomation": "Sleep when I close the lid",
     "ResetDefaults": "Reset defaults",
-    "TrayOpen": "Open Screen Rest"
+    "TrayOpen": "Open Screen Rest",
+    "HotkeysToggle": "Global hotkeys: Ctrl+Alt+O / Ctrl+Alt+K",
+    "AutoOffMenu": "Auto screen off daily",
+    "AutoOffOff": "Off"
   },
   "th": {
     "AppTitle": "Screen Rest",
@@ -137,7 +140,10 @@
     "LidKeepRunningAutomation": "ให้เครื่องทำงานต่อเมื่อปิดฝา",
     "LidSleepAutomation": "ให้เครื่องพักเครื่องเมื่อปิดฝา",
     "ResetDefaults": "คืนค่าเริ่มต้น",
-    "TrayOpen": "เปิด Screen Rest"
+    "TrayOpen": "เปิด Screen Rest",
+    "HotkeysToggle": "ปุ่มลัดทั้งเครื่อง: Ctrl+Alt+O / Ctrl+Alt+K",
+    "AutoOffMenu": "ปิดจออัตโนมัติทุกวัน",
+    "AutoOffOff": "ปิด"
   },
   "zh": {
     "AppTitle": "Screen Rest",

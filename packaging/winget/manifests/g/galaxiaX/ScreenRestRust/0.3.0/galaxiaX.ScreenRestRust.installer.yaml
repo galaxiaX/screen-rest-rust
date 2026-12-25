@@ -1,0 +1,20 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.10.0.schema.json
+PackageIdentifier: galaxiaX.ScreenRestRust
+PackageVersion: 0.3.0
+InstallerType: inno
+Scope: user
+UpgradeBehavior: install
+Installers:
+  - Architecture: x64
+    InstallerUrl: https://github.com/galaxiaX/screen-rest-rust/releases/download/v0.3.0/ScreenRestRust-Setup-0.3.0.exe
+    InstallerSha256: 7f3a72149fda40f874972bb85c278389a9cec8a064418c9efb9e4eb23572148f
+    ProductCode: "{A7D2C9E1-4B6F-4C3A-8E25-9F1B3D6A7C52}_is1"
+    InstallerSwitches:
+      Silent: /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-
+      Log: /LOG="<LOGPATH>"
+    AppsAndFeaturesEntries:
+      - DisplayName: Screen Rest Rust
+        DisplayVersion: 0.3.0
+        Publisher: Screen Rest contributors
+ManifestType: installer
+ManifestVersion: 1.10.0
